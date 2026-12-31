@@ -1,0 +1,19 @@
+---
+elk_elasticsearch_url: ""
+elk_elastic_password: ""
+elk_kibana_password: ""
+elk_logstash_password: ""
+elk_enterprise_license_file: ""
+elk_allow_trial_license: false
+elk_snapshot_bucket: ""
+elk_snapshot_repository: elk-frozen
+elk_snapshot_s3_storage_class: intelligent_tiering
+elk_log_index_prefix: elk-logs
+elk_ilm_policy: elk-logs-retention
+elk_ilm_hot_days: 7
+elk_ilm_retention_days: 365
+elk_slm_policy: elk-daily-hot-backup
+elk_slm_schedule: "0 30 2 * * ?"
+elk_slm_expire_after: 7d
+elk_logstash_user: elk_logstash
+elk_logstash_writer_role: elk_logstash_writer

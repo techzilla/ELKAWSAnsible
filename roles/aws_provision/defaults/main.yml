@@ -1,0 +1,40 @@
+---
+elk_aws_region: us-east-2
+elk_aws_project: ELKAWSAnsible
+elk_aws_environment: example
+elk_aws_expected_account_id: ""
+elk_aws_confirm_provision: false
+elk_aws_vpc_id: ""
+elk_aws_subnet_id: ""
+elk_aws_ami_id: ""
+elk_aws_root_device_name: /dev/sda1
+elk_aws_key_name: ""
+elk_aws_ssh_cidrs: []
+elk_aws_kibana_cidrs: []
+elk_aws_logstash_cidrs: []
+elk_aws_manage_s3_endpoint: false
+elk_aws_route_table_ids: []
+elk_snapshot_bucket: ""
+elk_root_volume_gib: 30
+elk_elasticsearch_instance_type: r7g.large
+elk_logstash_instance_type: t4g.medium
+elk_kibana_instance_type: t4g.medium
+elk_elasticsearch_hot_nominal_gib: 100
+elk_elasticsearch_frozen_cache_gib: 20
+elk_aws_data_device_name: /dev/sdf
+elk_aws_resource_prefix: "{{ elk_aws_project }}-{{ elk_aws_environment }}"
+elk_aws_tags:
+  Project: "{{ elk_aws_project }}"
+  Environment: "{{ elk_aws_environment }}"
+  ManagedBy: Ansible
+elk_aws_instance_specs:
+  - name: elasticsearch
+    instance_type: "{{ elk_elasticsearch_instance_type }}"
+    security_group: "{{ aws_provision_elasticsearch_sg.group_id }}"
+    instance_profile: "{{ elk_aws_resource_prefix }}-elasticsearch"
+  - name: logstash
+    instance_type: "{{ elk_logstash_instance_type }}"
+    security_group: "{{ aws_provision_logstash_sg.group_id }}"
+  - name: kibana
+    instance_type: "{{ elk_kibana_instance_type }}"
+    security_group: "{{ aws_provision_kibana_sg.group_id }}"

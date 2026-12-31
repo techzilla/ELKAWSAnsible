@@ -1,0 +1,168 @@
+---
+- name: Validate the Elasticsearch configuration inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - elk_elasticsearch_url is match('^https://[^/]+:9200$')
+      - elk_elastic_password | length >= 20
+      - elk_kibana_password | length >= 20
+      - elk_logstash_password is match('^[A-Za-z0-9_-]{24,}$')
+      - elk_snapshot_bucket | length >= 3
+      - elk_snapshot_s3_storage_class in ['standard', 'standard_ia', 'intelligent_tiering']
+      - elk_log_index_prefix is match('^[a-z][a-z0-9-]{1,50}$')
+      - elk_snapshot_repository is match('^[a-z][a-z0-9_-]+$')
+      - elk_ilm_policy is match('^[a-z][a-z0-9_-]+$')
+      - elk_slm_policy is match('^[a-z][a-z0-9_-]+$')
+      - elk_logstash_user is match('^[a-z][a-z0-9_]+$')
+      - elk_logstash_writer_role is match('^[a-z][a-z0-9_]+$')
+      - elk_ilm_hot_days | int >= 2
+      - elk_ilm_retention_days | int > elk_ilm_hot_days | int
+    fail_msg: Supply Vault-backed credentials, the dedicated S3 bucket and valid lifecycle settings.
+  no_log: true
+
+- name: Configure the authenticated Elasticsearch APIs
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: elastic
+      url_password: "{{ elk_elastic_password }}"
+      force_basic_auth: true
+      ca_path: /etc/elasticsearch/certs/ca.crt
+      use_proxy: false
+      body_format: json
+      return_content: true
+  no_log: true
+  block:
+    - name: Read current license
+      ansible.builtin.uri:
+        url: "{{ elk_elasticsearch_url }}/_license"
+        status_code: [200, 404]
+      register: elastic_configuration_license
+
+    - name: Load an explicitly supplied Enterprise license
+      ansible.builtin.set_fact:
+        elastic_configuration_supplied_license: "{{ lookup('ansible.builtin.file', elk_enterprise_license_file) | from_json }}"
+      when: elk_enterprise_license_file | length > 0
+
+    - name: Validate the supplied Enterprise license envelope
+      ansible.builtin.assert:
+        that:
+          - elastic_configuration_supplied_license.license.uid is defined
+          - elastic_configuration_supplied_license.license.type == 'enterprise'
+        fail_msg: The supplied file must contain a single Enterprise license object.
+      when: elk_enterprise_license_file | length > 0
+
+    - name: Install the supplied license if not currently active
+      ansible.builtin.uri:
+        url: "{{ elk_elasticsearch_url }}/_license?acknowledge=true"
+        method: PUT
+        body: "{{ elastic_configuration_supplied_license }}"
+        status_code: 200
+      register: elastic_configuration_installed_license
+      changed_when: true
+      when:
+        - elk_enterprise_license_file | length > 0
+        - >-
+          elastic_configuration_license.status == 404 or
+          elastic_configuration_license.json.license.uid != elastic_configuration_supplied_license.license.uid or
+          elastic_configuration_license.json.license.status != 'active'
+
+    - name: Read the active license after any update
+      ansible.builtin.uri:
+        url: "{{ elk_elasticsearch_url }}/_license"
+        status_code: 200
+      register: elastic_configuration_active_license
+
+    - name: Require a valid searchable-snapshots entitlement
+      ansible.builtin.assert:
+        that:
+          - elastic_configuration_active_license.json.license.status == 'active'
+          - >-
+            elastic_configuration_active_license.json.license.type == 'enterprise' or
+            (elk_allow_trial_license | bool and elastic_configuration_active_license.json.license.type == 'trial')
+        fail_msg: An active Enterprise license is required. Supply an approved license file or explicitly allow an already-active trial.
+      no_log: false
+
+    - name: Reconcile the repository, lifecycle policies, index template and ingestion role
+      ansible.builtin.include_tasks: ensure_resource.yml
+      loop:
+        - kind: repository
+          name: "{{ elk_snapshot_repository }}"
+          path: "/_snapshot/{{ elk_snapshot_repository }}"
+          definition:
+            type: s3
+            settings:
+              bucket: "{{ elk_snapshot_bucket }}"
+              storage_class: "{{ elk_snapshot_s3_storage_class }}"
+              canned_acl: bucket-owner-full-control
+        - kind: ilm
+          name: "{{ elk_ilm_policy }}"
+          path: "/_ilm/policy/{{ elk_ilm_policy }}"
+          definition:
+            policy:
+              phases:
+                hot:
+                  actions: {}
+                frozen:
+                  min_age: "{{ elk_ilm_hot_days | int }}d"
+                  actions:
+                    searchable_snapshot:
+                      snapshot_repository: "{{ elk_snapshot_repository }}"
+                      force_merge_index: true
+                delete:
+                  min_age: "{{ elk_ilm_retention_days | int }}d"
+                  actions:
+                    delete:
+                      delete_searchable_snapshot: true
+        - kind: template
+          name: "{{ elk_ilm_policy }}"
+          path: "/_index_template/{{ elk_ilm_policy }}"
+          definition:
+            index_patterns:
+              - "{{ elk_log_index_prefix }}-*"
+            priority: 200
+            template:
+              settings:
+                index:
+                  number_of_shards: "1"
+                  number_of_replicas: "0"
+                  lifecycle:
+                    name: "{{ elk_ilm_policy }}"
+        - kind: slm
+          name: "{{ elk_slm_policy }}"
+          path: "/_slm/policy/{{ elk_slm_policy }}"
+          definition:
+            schedule: "{{ elk_slm_schedule }}"
+            name: "<elk-hot-{now/d}>"
+            repository: "{{ elk_snapshot_repository }}"
+            config:
+              indices:
+                - "{{ elk_log_index_prefix }}-*"
+              ignore_unavailable: true
+              include_global_state: false
+            retention:
+              expire_after: "{{ elk_slm_expire_after }}"
+              min_count: 1
+              max_count: 14
+        - kind: role
+          name: "{{ elk_logstash_writer_role }}"
+          path: "/_security/role/{{ elk_logstash_writer_role }}"
+          definition:
+            cluster: [monitor]
+            indices:
+              - names:
+                  - "{{ elk_log_index_prefix }}-*"
+                privileges: [auto_configure, create_doc, view_index_metadata]
+                allow_restricted_indices: false
+      loop_control:
+        loop_var: elastic_configuration_resource
+        label: "{{ elastic_configuration_resource.kind }}"
+
+    - name: Verify Elasticsearch can access the snapshot repository
+      ansible.builtin.uri:
+        url: "{{ elk_elasticsearch_url }}/_snapshot/{{ elk_snapshot_repository }}/_verify"
+        method: POST
+        status_code: 200
+      changed_when: false
+
+    - name: Reconcile Kibana and Logstash credentials
+      ansible.builtin.import_tasks: accounts.yml

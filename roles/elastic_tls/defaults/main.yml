@@ -1,0 +1,2 @@
+---
+elk_tls_dir: "{{ inventory_dir }}/tls"

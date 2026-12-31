@@ -1,0 +1,92 @@
+---
+- name: Validate Logstash deployment inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - elk_elasticsearch_url is match('^https://[^/]+:9200$')
+      - elk_logstash_password is match('^[A-Za-z0-9_-]{24,}$')
+      - elk_log_index_prefix is match('^[a-z][a-z0-9-]{1,50}$')
+      - elk_logstash_user is match('^[a-z][a-z0-9_]+$')
+  no_log: true
+
+- name: Install the selected Logstash release
+  ansible.builtin.apt:
+    name: "logstash={{ elk_stack_version }}"
+    state: present
+    policy_rc_d: 101
+  notify: Restart logstash
+
+- name: Enable protected Logstash TLS
+  ansible.builtin.include_role:
+    name: elastic_tls
+  vars:
+    elastic_tls_component: logstash
+
+- name: Configure the persistent queue
+  ansible.builtin.template:
+    src: logstash.yml.j2
+    dest: /etc/logstash/logstash.yml
+    owner: root
+    group: logstash
+    mode: "0640"
+  notify: Restart logstash
+
+- name: Configure the initial Beats pipeline
+  ansible.builtin.template:
+    src: pipeline.conf.j2
+    dest: /etc/logstash/conf.d/elk-beats.conf
+    owner: root
+    group: logstash
+    mode: "0640"
+  no_log: true
+  notify: Restart logstash
+
+- name: Validate the pipeline using an isolated data directory
+  block:
+    - name: Allocate temporary pipeline validation storage
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: elk-logstash-check-
+      register: logstash_test_dir
+
+    - name: Grant Logstash access to the validation directory
+      ansible.builtin.file:
+        path: "{{ logstash_test_dir.path }}"
+        owner: logstash
+        group: logstash
+        mode: "0700"
+
+    - name: Check Logstash pipeline syntax without binding the input port
+      ansible.builtin.command:
+        argv:
+          - /usr/share/logstash/bin/logstash
+          - --path.settings
+          - /etc/logstash
+          - --path.data
+          - "{{ logstash_test_dir.path }}"
+          - --config.test_and_exit
+      become: true
+      become_user: logstash
+      changed_when: false
+      no_log: true
+  always:
+    - name: Remove temporary pipeline validation storage
+      ansible.builtin.file:
+        path: "{{ logstash_test_dir.path }}"
+        state: absent
+      when: logstash_test_dir.path is defined
+
+- name: Apply pending Logstash restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Logstash
+  ansible.builtin.systemd_service:
+    name: logstash
+    enabled: true
+    state: started
+
+- name: Wait for the Beats listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 5044
+    timeout: 180

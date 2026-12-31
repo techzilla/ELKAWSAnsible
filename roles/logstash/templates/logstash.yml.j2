@@ -1,0 +1,6 @@
+path.data: /var/lib/logstash
+path.logs: /var/log/logstash
+path.config: /etc/logstash/conf.d/*.conf
+queue.type: persisted
+queue.max_bytes: {{ elk_logstash_queue_size | to_json }}
+api.http.host: 127.0.0.1

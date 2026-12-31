@@ -1,0 +1,17 @@
+---
+- name: Validate the deployment inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Validate topology and required deployment settings
+      ansible.builtin.import_tasks: tasks/validate_topology.yml
+
+- name: Configure Elasticsearch security and data lifecycle
+  hosts: elasticsearch
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - elastic_configuration

@@ -1,0 +1,10 @@
+---
+elk_cluster_name: elk-aws
+elk_elasticsearch_hot_nominal_gib: 100
+elk_elasticsearch_frozen_cache_gib: 20
+elk_elasticsearch_data_volume_id: ""
+elk_allow_format_data_volume: false
+elk_elasticsearch_url: ""
+elk_elastic_password: ""
+elk_elasticsearch_data_mount: /var/lib/elasticsearch
+elk_elasticsearch_data_device: "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_{{ elk_elasticsearch_data_volume_id | replace('-', '') }}"

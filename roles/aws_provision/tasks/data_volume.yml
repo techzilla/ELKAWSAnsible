@@ -1,0 +1,50 @@
+---
+- name: Discover the Elasticsearch persistent volume
+  amazon.aws.ec2_vol_info:
+    filters:
+      "tag:Project": "{{ elk_aws_project }}"
+      "tag:Environment": "{{ elk_aws_environment }}"
+      "tag:Role": elasticsearch-data
+  register: aws_provision_existing_data
+
+- name: Refuse ambiguous, undersized, unencrypted or differently placed data volumes
+  ansible.builtin.assert:
+    that:
+      - aws_provision_existing_data.volumes | length <= 1
+      - aws_provision_existing_data.volumes | length == 0 or aws_provision_existing_data.volumes[0].zone == aws_provision_subnet.subnets[0].availability_zone
+      - aws_provision_existing_data.volumes | length == 0 or aws_provision_existing_data.volumes[0].encrypted
+      - aws_provision_existing_data.volumes | length == 0 or aws_provision_existing_data.volumes[0].type == 'gp3'
+      - >-
+        aws_provision_existing_data.volumes | length == 0 or
+        aws_provision_existing_data.volumes[0].size | int >=
+        (elk_elasticsearch_hot_nominal_gib | int + elk_elasticsearch_frozen_cache_gib | int)
+      - >-
+        aws_provision_existing_data.volumes | length == 0 or
+        aws_provision_existing_data.volumes[0].attachment_set | length == 0 or
+        aws_provision_existing_data.volumes[0].attachment_set[0].instance_id == aws_provision_provisioned_instances.elasticsearch.id
+    fail_msg: Resolve data volume conflicts manually. This play never destroys or shrinks a volume.
+
+- name: Create an encrypted gp3 data volume if missing
+  amazon.aws.ec2_vol:
+    zone: "{{ aws_provision_subnet.subnets[0].availability_zone }}"
+    volume_size: "{{ elk_elasticsearch_hot_nominal_gib | int + elk_elasticsearch_frozen_cache_gib | int }}"
+    volume_type: gp3
+    encrypted: true
+    tags: "{{ elk_aws_tags | combine({'Role': 'elasticsearch-data', 'Name': elk_aws_resource_prefix + '-elasticsearch-data'}) }}"
+    state: present
+  when: aws_provision_existing_data.volumes | length == 0
+  register: aws_provision_new_data
+
+- name: Record the existing or newly created EBS volume ID
+  ansible.builtin.set_fact:
+    aws_provision_data_volume_id: >-
+      {{ aws_provision_existing_data.volumes[0].id
+         if aws_provision_existing_data.volumes | length == 1 else aws_provision_new_data.volume_id }}
+
+- name: Attach the persistent volume without delete-on-termination
+  amazon.aws.ec2_vol:
+    id: "{{ aws_provision_data_volume_id }}"
+    instance: "{{ aws_provision_provisioned_instances.elasticsearch.id }}"
+    device_name: "{{ elk_aws_data_device_name }}"
+    delete_on_termination: false
+    state: present

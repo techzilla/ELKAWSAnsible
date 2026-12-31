@@ -1,0 +1,39 @@
+---
+- name: Validate the deployment inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Validate topology and required deployment settings
+      ansible.builtin.import_tasks: tasks/validate_topology.yml
+
+- name: Install and initialize Elasticsearch
+  hosts: elasticsearch
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  roles:
+    - elastic_packages
+    - elasticsearch
+
+- name: Configure Elasticsearch before starting clients
+  ansible.builtin.import_playbook: configure.yml
+
+- name: Deploy Logstash
+  hosts: logstash
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  roles:
+    - elastic_packages
+    - logstash
+
+- name: Deploy Kibana
+  hosts: kibana
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  roles:
+    - elastic_packages
+    - kibana

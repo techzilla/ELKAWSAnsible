@@ -1,0 +1,9 @@
+---
+# Copy to inventory/local/vault.yml, populate and encrypt using
+# ansible-vault encrypt. Never commit real credentials.
+elk_elastic_password: ""
+elk_kibana_password: ""
+elk_logstash_password: ""  # At least 24 random URL-safe characters
+elk_kibana_security_encryption_key: ""
+elk_kibana_saved_objects_encryption_key: ""
+elk_kibana_reporting_encryption_key: ""

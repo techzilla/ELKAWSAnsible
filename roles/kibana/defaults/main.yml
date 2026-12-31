@@ -1,0 +1,7 @@
+---
+elk_elasticsearch_url: ""
+elk_kibana_url: ""
+elk_kibana_password: ""
+elk_kibana_security_encryption_key: ""
+elk_kibana_saved_objects_encryption_key: ""
+elk_kibana_reporting_encryption_key: ""

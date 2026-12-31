@@ -1,8 +1,20 @@
 ---
-# Illustrative planning variables only. No provisioning play consumes these yet.
+# Copy this example into inventory/local/group_vars/all.yml, then fill in
+# environment-specific values. The example itself is deliberately non-runnable.
 elk_aws_region: us-east-2
 elk_aws_project: ELKAWSAnsible
 elk_aws_environment: example
+elk_aws_expected_account_id: ""
+elk_aws_vpc_id: ""
+elk_aws_subnet_id: ""
+elk_aws_ami_id: ""
+elk_aws_root_device_name: /dev/sda1
+elk_aws_key_name: ""
+elk_aws_ssh_cidrs: []             # Trusted controller CIDRs (required)
+elk_aws_logstash_cidrs: []        # Trusted Beats client CIDRs
+elk_aws_kibana_cidrs: []          # Trusted Kibana client CIDRs
+elk_aws_manage_s3_endpoint: false # Enable only for an intentionally managed endpoint
+elk_aws_route_table_ids: []
 
 elk_root_volume_gib: 30
 elk_elasticsearch_instance_type: r7g.large
@@ -10,5 +22,22 @@ elk_elasticsearch_hot_nominal_gib: 100
 elk_elasticsearch_frozen_cache_gib: 20
 elk_logstash_instance_type: t4g.medium
 elk_kibana_instance_type: t4g.medium
+elk_logstash_queue_size: 4gb
+elk_snapshot_bucket: ""          # New globally unique dedicated bucket, in the same region
 elk_snapshot_s3_storage_class: intelligent_tiering
-elk_frozen_target_gb: 1000
+elk_frozen_target_gb: 1000       # Planning estimate, not an S3 quota
+
+ansible_user: ubuntu             # Change to match your selected Debian-based AMI
+elk_stack_version: ""            # Exact approved 9.x.y package version
+elk_cluster_name: elk-aws
+elk_elasticsearch_data_volume_id: "" # Fill from provision.yml output
+elk_allow_format_data_volume: false  # Explicitly authorize only a new blank volume
+elk_elasticsearch_url: ""         # https://<private DNS name or IP in certificate SAN>:9200
+elk_kibana_url: ""                # https://<DNS name or IP in certificate SAN>:5601
+
+elk_enterprise_license_file: ""   # Optional controller-side path to Enterprise license JSON
+elk_allow_trial_license: false    # Allow only a separately activated trial, if explicitly set
+elk_ilm_hot_days: 7
+elk_ilm_retention_days: 365
+elk_log_index_prefix: elk-logs
+elk_tls_dir: "{{ inventory_dir }}/tls"

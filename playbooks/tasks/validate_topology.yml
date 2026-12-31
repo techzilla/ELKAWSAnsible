@@ -1,0 +1,10 @@
+---
+- name: Require exactly one distinct host in each component group
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - groups.get('elasticsearch', []) | length == 1
+      - groups.get('logstash', []) | length == 1
+      - groups.get('kibana', []) | length == 1
+      - (groups.get('elasticsearch', []) + groups.get('logstash', []) + groups.get('kibana', [])) | unique | length == 3
+    fail_msg: Use an explicit inventory containing one distinct host per component.

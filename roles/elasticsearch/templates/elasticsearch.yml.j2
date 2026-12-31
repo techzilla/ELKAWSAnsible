@@ -1,0 +1,21 @@
+cluster.name: {{ elk_cluster_name | to_json }}
+node.name: {{ inventory_hostname | to_json }}
+node.roles: [master, data_hot, data_content, data_frozen, ingest]
+discovery.type: single-node
+path.data: /var/lib/elasticsearch/data
+path.logs: /var/log/elasticsearch
+http.host: 0.0.0.0
+transport.host: 127.0.0.1
+
+xpack.searchable.snapshot.shared_cache.size: {{ elk_elasticsearch_frozen_cache_gib | int }}gb
+xpack.security.enabled: true
+xpack.security.autoconfiguration.enabled: false
+xpack.security.enrollment.enabled: false
+xpack.security.http.ssl.enabled: true
+xpack.security.http.ssl.key: certs/elasticsearch.key
+xpack.security.http.ssl.certificate: certs/elasticsearch.crt
+xpack.security.transport.ssl.enabled: true
+xpack.security.transport.ssl.key: certs/elasticsearch.key
+xpack.security.transport.ssl.certificate: certs/elasticsearch.crt
+xpack.security.transport.ssl.certificate_authorities: [certs/ca.crt]
+xpack.security.transport.ssl.verification_mode: certificate

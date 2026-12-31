@@ -1,0 +1,30 @@
+---
+- name: Create the protected component TLS directory
+  ansible.builtin.file:
+    path: "/etc/{{ elastic_tls_component }}/certs"
+    state: directory
+    owner: root
+    group: "{{ elastic_tls_component }}"
+    mode: "0750"
+
+- name: Install the CA and service certificate
+  ansible.builtin.copy:
+    src: "{{ elk_tls_dir }}/{{ item }}"
+    dest: "/etc/{{ elastic_tls_component }}/certs/{{ item }}"
+    owner: root
+    group: "{{ elastic_tls_component }}"
+    mode: "0640"
+  loop:
+    - ca.crt
+    - "{{ elastic_tls_component }}.crt"
+  notify: "Restart {{ elastic_tls_component }}"
+
+- name: Install the service private key
+  ansible.builtin.copy:
+    src: "{{ elk_tls_dir }}/{{ elastic_tls_component }}.key"
+    dest: "/etc/{{ elastic_tls_component }}/certs/{{ elastic_tls_component }}.key"
+    owner: root
+    group: "{{ elastic_tls_component }}"
+    mode: "0640"
+  no_log: true
+  notify: "Restart {{ elastic_tls_component }}"

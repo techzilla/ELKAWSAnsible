@@ -1,0 +1,101 @@
+---
+- name: Check the persistent security initialization marker
+  ansible.builtin.stat:
+    path: "{{ elk_elasticsearch_data_mount }}/.elk-security-initialized"
+  register: elasticsearch_security_marker
+
+- name: Inspect the initial Elasticsearch keystore
+  ansible.builtin.command:
+    argv: [/usr/share/elasticsearch/bin/elasticsearch-keystore, list]
+  environment:
+    ES_PATH_CONF: /etc/elasticsearch
+  register: elasticsearch_keystore
+  changed_when: false
+  when: not elasticsearch_security_marker.stat.exists
+
+- name: Remove generated PKCS12 settings superseded by the managed PEM files
+  ansible.builtin.command:
+    argv: [/usr/share/elasticsearch/bin/elasticsearch-keystore, remove, "{{ item }}"]
+  environment:
+    ES_PATH_CONF: /etc/elasticsearch
+  changed_when: true
+  loop:
+    - xpack.security.http.ssl.keystore.secure_password
+    - xpack.security.transport.ssl.keystore.secure_password
+    - xpack.security.transport.ssl.truststore.secure_password
+  when:
+    - not elasticsearch_security_marker.stat.exists
+    - item in elasticsearch_keystore.stdout_lines
+
+- name: Set the initial bootstrap password before first start
+  ansible.builtin.command:
+    argv:
+      - /usr/share/elasticsearch/bin/elasticsearch-keystore
+      - add
+      - --stdin
+      - --force
+      - bootstrap.password
+    stdin: "{{ elk_elastic_password }}"
+  environment:
+    ES_PATH_CONF: /etc/elasticsearch
+  no_log: true
+  changed_when: true
+  when: not elasticsearch_security_marker.stat.exists
+
+- name: Apply pending Elasticsearch restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Elasticsearch
+  ansible.builtin.systemd_service:
+    name: elasticsearch
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for authenticated and verified HTTPS
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/_authenticate"
+    url_username: elastic
+    url_password: "{{ elk_elastic_password }}"
+    force_basic_auth: true
+    ca_path: /etc/elasticsearch/certs/ca.crt
+    status_code: 200
+    use_proxy: false
+  register: elasticsearch_auth
+  until: elasticsearch_auth.status == 200
+  retries: 60
+  delay: 5
+  no_log: true
+
+- name: Finalize the initial elastic password in the security index
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/user/elastic/_password"
+    method: POST
+    url_username: elastic
+    url_password: "{{ elk_elastic_password }}"
+    force_basic_auth: true
+    ca_path: /etc/elasticsearch/certs/ca.crt
+    body_format: json
+    body:
+      password: "{{ elk_elastic_password }}"
+    use_proxy: false
+    status_code: 200
+  no_log: true
+  changed_when: true
+  when: not elasticsearch_security_marker.stat.exists
+
+- name: Remove the now-unused bootstrap password
+  ansible.builtin.command:
+    argv: [/usr/share/elasticsearch/bin/elasticsearch-keystore, remove, bootstrap.password]
+  environment:
+    ES_PATH_CONF: /etc/elasticsearch
+  changed_when: true
+  when: not elasticsearch_security_marker.stat.exists
+
+- name: Record successful security initialization
+  ansible.builtin.copy:
+    dest: "{{ elk_elasticsearch_data_mount }}/.elk-security-initialized"
+    content: "initialized\n"
+    owner: root
+    group: root
+    mode: "0600"

@@ -1,0 +1,86 @@
+---
+- name: Validate explicit AWS provisioning inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - elk_aws_confirm_provision | bool
+      - elk_aws_environment != 'example'
+      - elk_aws_resource_prefix is match('^[A-Za-z0-9][A-Za-z0-9_-]{1,40}$')
+      - elk_aws_expected_account_id | string is match('^[0-9]{12}$')
+      - elk_aws_vpc_id is match('^vpc-[a-f0-9]+$')
+      - elk_aws_subnet_id is match('^subnet-[a-f0-9]+$')
+      - elk_aws_ami_id is match('^ami-[a-f0-9]+$')
+      - elk_aws_key_name | length > 0
+      - elk_snapshot_bucket | length >= 3
+      - elk_aws_ssh_cidrs | length > 0
+      - "'0.0.0.0/0' not in (elk_aws_ssh_cidrs + elk_aws_kibana_cidrs + elk_aws_logstash_cidrs)"
+      - "'::/0' not in (elk_aws_ssh_cidrs + elk_aws_kibana_cidrs + elk_aws_logstash_cidrs)"
+      - not elk_aws_manage_s3_endpoint or elk_aws_route_table_ids | length > 0
+      - elk_elasticsearch_hot_nominal_gib | int > 0
+      - elk_elasticsearch_frozen_cache_gib | int > 0
+    fail_msg: Supply account, VPC, subnet, AMI, key, bucket and restricted ingress CIDRs; explicitly authorize provisioning.
+
+- name: Resolve and validate the AWS account and subnet
+  module_defaults:
+    group/amazon.aws.aws:
+      region: "{{ elk_aws_region }}"
+  block:
+    - name: Identify the AWS caller
+      amazon.aws.aws_caller_info:
+      register: aws_provision_caller
+
+    - name: Confirm the intended AWS account
+      ansible.builtin.assert:
+        that:
+          - aws_provision_caller.account | string == elk_aws_expected_account_id | string
+
+    - name: Read the selected subnet
+      amazon.aws.ec2_vpc_subnet_info:
+        subnet_ids:
+          - "{{ elk_aws_subnet_id }}"
+      register: aws_provision_subnet
+
+    - name: Validate the subnet belongs to the expected VPC
+      ansible.builtin.assert:
+        that:
+          - aws_provision_subnet.subnets | length == 1
+          - aws_provision_subnet.subnets[0].vpc_id == elk_aws_vpc_id
+
+    - name: Read the selected AMI
+      amazon.aws.ec2_ami_info:
+        image_ids:
+          - "{{ elk_aws_ami_id }}"
+      register: aws_provision_ami
+
+    - name: Validate the Arm64 HVM EBS-backed AMI
+      ansible.builtin.assert:
+        that:
+          - aws_provision_ami.images | length == 1
+          - aws_provision_ami.images[0].architecture == 'arm64'
+          - aws_provision_ami.images[0].virtualization_type == 'hvm'
+          - aws_provision_ami.images[0].root_device_type == 'ebs'
+          - aws_provision_ami.images[0].root_device_name == elk_aws_root_device_name
+
+    - name: Configure the snapshot storage and instance identity
+      ansible.builtin.import_tasks: storage.yml
+
+    - name: Configure component security groups
+      ansible.builtin.import_tasks: security_groups.yml
+
+    - name: Ensure each component has one instance
+      ansible.builtin.include_tasks: instance.yml
+      loop: "{{ elk_aws_instance_specs }}"
+      loop_control:
+        loop_var: aws_provision_instance_spec
+        label: "{{ aws_provision_instance_spec.name }}"
+
+    - name: Configure the persistent Elasticsearch data volume
+      ansible.builtin.import_tasks: data_volume.yml
+
+    - name: Report provisioning outputs
+      ansible.builtin.debug:
+        msg:
+          instances: "{{ aws_provision_provisioned_instances }}"
+          elasticsearch_data_volume_id: "{{ aws_provision_data_volume_id }}"
+          snapshot_bucket: "{{ elk_snapshot_bucket }}"
+          next_step: Discover instances, establish trusted SSH, and supply certificates and deployment variables.

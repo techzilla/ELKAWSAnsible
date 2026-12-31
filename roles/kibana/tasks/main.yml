@@ -1,0 +1,55 @@
+---
+- name: Validate Kibana deployment inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - elk_elasticsearch_url is match('^https://[^/]+:9200$')
+      - elk_kibana_url is match('^https://[^/]+:5601$')
+      - elk_kibana_password | length >= 20
+      - elk_kibana_security_encryption_key | length >= 32
+      - elk_kibana_saved_objects_encryption_key | length >= 32
+      - elk_kibana_reporting_encryption_key | length >= 32
+  no_log: true
+
+- name: Install the selected Kibana release
+  ansible.builtin.apt:
+    name: "kibana={{ elk_stack_version }}"
+    state: present
+    policy_rc_d: 101
+  notify: Restart kibana
+
+- name: Install Kibana TLS
+  ansible.builtin.include_role:
+    name: elastic_tls
+  vars:
+    elastic_tls_component: kibana
+
+- name: Configure Kibana with TLS and stable encryption keys
+  ansible.builtin.template:
+    src: kibana.yml.j2
+    dest: /etc/kibana/kibana.yml
+    owner: root
+    group: kibana
+    mode: "0640"
+  no_log: true
+  notify: Restart kibana
+
+- name: Apply pending Kibana restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start Kibana
+  ansible.builtin.systemd_service:
+    name: kibana
+    state: started
+    enabled: true
+
+- name: Wait for verified HTTPS and the Kibana login page
+  ansible.builtin.uri:
+    url: "{{ elk_kibana_url }}/login"
+    ca_path: /etc/kibana/certs/ca.crt
+    use_proxy: false
+    status_code: 200
+  register: kibana_status
+  until: kibana_status.status == 200
+  retries: 60
+  delay: 5

@@ -1,0 +1,114 @@
+---
+- name: Inspect any existing repository bucket
+  amazon.aws.s3_bucket_info:
+    name: "{{ elk_snapshot_bucket }}"
+    bucket_facts:
+      bucket_tagging: true
+      bucket_location: true
+      bucket_lifecycle_configuration: true
+    transform_location: true
+  register: aws_provision_bucket
+
+- name: Refuse to adopt unrelated buckets or buckets with lifecycle rules
+  ansible.builtin.assert:
+    that:
+      - aws_provision_bucket.buckets | length <= 1
+      - >-
+        aws_provision_bucket.buckets | length == 0 or
+        (aws_provision_bucket.buckets[0].bucket_tagging | default({})).get('Project') == elk_aws_project
+      - >-
+        aws_provision_bucket.buckets | length == 0 or
+        (aws_provision_bucket.buckets[0].bucket_tagging | default({})).get('Environment') == elk_aws_environment
+      - >-
+        aws_provision_bucket.buckets | length == 0 or
+        aws_provision_bucket.buckets[0].bucket_location.LocationConstraint == elk_aws_region
+      - >-
+        aws_provision_bucket.buckets | length == 0 or
+        not (aws_provision_bucket.buckets[0].bucket_lifecycle_configuration | default({}))
+    fail_msg: Use a new dedicated bucket or an existing project-owned bucket in this region with no S3 lifecycle rules.
+
+- name: Create a dedicated private S3 repository bucket
+  amazon.aws.s3_bucket:
+    name: "{{ elk_snapshot_bucket }}"
+    state: present
+    encryption: AES256
+    object_ownership: BucketOwnerEnforced
+    public_access:
+      block_public_acls: true
+      ignore_public_acls: true
+      block_public_policy: true
+      restrict_public_buckets: true
+    policy:
+      Version: "2012-10-17"
+      Statement:
+        - Sid: DenyInsecureTransport
+          Effect: Deny
+          Principal: "*"
+          Action: "s3:*"
+          Resource:
+            - "arn:aws:s3:::{{ elk_snapshot_bucket }}"
+            - "arn:aws:s3:::{{ elk_snapshot_bucket }}/*"
+          Condition:
+            Bool:
+              "aws:SecureTransport": "false"
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+
+- name: Create the dedicated Elasticsearch EC2 IAM role and instance profile
+  amazon.aws.iam_role:
+    name: "{{ elk_aws_resource_prefix }}-elasticsearch"
+    state: present
+    create_instance_profile: true
+    assume_role_policy_document:
+      Version: "2012-10-17"
+      Statement:
+        - Effect: Allow
+          Principal:
+            Service: ec2.amazonaws.com
+          Action: sts:AssumeRole
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+    purge_policies: false
+
+- name: Grant the Elasticsearch role only its repository permissions
+  amazon.aws.iam_policy:
+    iam_type: role
+    iam_name: "{{ elk_aws_resource_prefix }}-elasticsearch"
+    policy_name: elk-snapshot-repository
+    state: present
+    policy_json:
+      Version: "2012-10-17"
+      Statement:
+        - Effect: Allow
+          Action:
+            - s3:ListBucket
+            - s3:GetBucketLocation
+            - s3:ListBucketMultipartUploads
+            - s3:ListBucketVersions
+          Resource: "arn:aws:s3:::{{ elk_snapshot_bucket }}"
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+            - s3:DeleteObject
+            - s3:AbortMultipartUpload
+            - s3:ListMultipartUploadParts
+          Resource: "arn:aws:s3:::{{ elk_snapshot_bucket }}/*"
+        - Effect: Allow
+          Action: s3:PutObjectAcl
+          Resource: "arn:aws:s3:::{{ elk_snapshot_bucket }}/*"
+          Condition:
+            StringEquals:
+              "s3:x-amz-acl": bucket-owner-full-control
+
+- name: Manage an S3 gateway endpoint only if expressly requested
+  amazon.aws.ec2_vpc_endpoint:
+    state: present
+    vpc_id: "{{ elk_aws_vpc_id }}"
+    service: "com.amazonaws.{{ elk_aws_region }}.s3"
+    vpc_endpoint_type: Gateway
+    route_table_ids: "{{ elk_aws_route_table_ids }}"
+    wait: true
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+  when: elk_aws_manage_s3_endpoint | bool

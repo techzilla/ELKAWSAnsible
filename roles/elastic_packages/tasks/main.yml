@@ -1,0 +1,66 @@
+---
+- name: Validate the supported platform and pinned Elastic release
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'Debian'
+      - elk_stack_version is match('^9[.][0-9]+[.][0-9]+$')
+    fail_msg: Supply an exact supported Elastic 9.x.y release and a Debian-based Linux AMI.
+
+- name: Install APT and certificate prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - acl
+      - gnupg
+      - openssl
+      - e2fsprogs
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Download the Elastic archive signing key
+  ansible.builtin.get_url:
+    url: https://artifacts.elastic.co/GPG-KEY-elasticsearch
+    dest: /var/cache/elastic-signing-key.asc
+    mode: "0644"
+
+- name: Inspect the signing key fingerprint
+  ansible.builtin.command:
+    argv:
+      - gpg
+      - --batch
+      - --with-colons
+      - --show-keys
+      - /var/cache/elastic-signing-key.asc
+  register: elastic_packages_key
+  changed_when: false
+
+- name: Verify the official signing key
+  ansible.builtin.assert:
+    that:
+      - elastic_packages_key.stdout_lines | select('match', '^pub:') | length == 1
+      - "'fpr:::::::::46095ACC8548582C1A2699A9D27D666CD88E42B4:' in elastic_packages_key.stdout"
+    fail_msg: The Elastic package signing key fingerprint does not match the pinned fingerprint.
+
+- name: Install the verified signing key
+  ansible.builtin.copy:
+    src: /var/cache/elastic-signing-key.asc
+    dest: /usr/share/keyrings/elastic-archive-keyring.asc
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure the Elastic 9.x package repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/elastic-9.x.list
+    content: "deb [signed-by=/usr/share/keyrings/elastic-archive-keyring.asc] https://artifacts.elastic.co/packages/9.x/apt stable main\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: elastic_packages_repository
+
+- name: Refresh metadata for the Elastic repository
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ 0 if elastic_packages_repository.changed else 3600 }}"

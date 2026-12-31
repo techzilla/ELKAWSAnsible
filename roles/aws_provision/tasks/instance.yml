@@ -1,0 +1,68 @@
+---
+- name: Discover existing instances for this component
+  amazon.aws.ec2_instance_info:
+    filters:
+      "tag:Project": "{{ elk_aws_project }}"
+      "tag:Environment": "{{ elk_aws_environment }}"
+      "tag:Role": "{{ aws_provision_instance_spec.name }}"
+      instance-state-name: [pending, running, stopping, stopped]
+  register: aws_provision_existing
+
+- name: Refuse ambiguous or misplaced existing instances
+  ansible.builtin.assert:
+    that:
+      - aws_provision_existing.instances | length <= 1
+      - aws_provision_existing.instances | length == 0 or aws_provision_existing.instances[0].subnet_id == elk_aws_subnet_id
+      - aws_provision_existing.instances | length == 0 or aws_provision_existing.instances[0].instance_type == aws_provision_instance_spec.instance_type
+      - aws_provision_existing.instances | length == 0 or aws_provision_existing.instances[0].image_id == elk_aws_ami_id
+    fail_msg: Existing instances conflict with the desired topology. Resolve manually; no replacement is attempted.
+
+- name: Launch or start the component instance
+  amazon.aws.ec2_instance:
+    name: "{{ elk_aws_resource_prefix }}-{{ aws_provision_instance_spec.name }}"
+    state: running
+    image_id: "{{ elk_aws_ami_id }}"
+    instance_type: "{{ aws_provision_instance_spec.instance_type }}"
+    key_name: "{{ elk_aws_key_name }}"
+    vpc_subnet_id: "{{ elk_aws_subnet_id }}"
+    network_interfaces:
+      - device_index: 0
+        subnet_id: "{{ elk_aws_subnet_id }}"
+        assign_public_ip: false
+        groups:
+          - "{{ aws_provision_instance_spec.security_group }}"
+    iam_instance_profile: "{{ aws_provision_instance_spec.instance_profile | default(omit) }}"
+    instance_ids: "{{ [aws_provision_existing.instances[0].instance_id] if aws_provision_existing.instances | length == 1 else omit }}"
+    filters:
+      "tag:Project": "{{ elk_aws_project }}"
+      "tag:Environment": "{{ elk_aws_environment }}"
+      "tag:Role": "{{ aws_provision_instance_spec.name }}"
+      instance-state-name: [pending, running, stopping, stopped]
+    volumes:
+      - device_name: "{{ elk_aws_root_device_name }}"
+        ebs:
+          volume_type: gp3
+          volume_size: "{{ elk_root_volume_gib | int }}"
+          encrypted: true
+          delete_on_termination: true
+    metadata_options:
+      http_endpoint: enabled
+      http_tokens: required
+      http_put_response_hop_limit: 1
+    termination_protection: true
+    tags: "{{ elk_aws_tags | combine({'Role': aws_provision_instance_spec.name}) }}"
+    purge_tags: false
+    wait: true
+  register: aws_provision_instance
+
+- name: Record instance details
+  ansible.builtin.set_fact:
+    aws_provision_provisioned_instances: >-
+      {{
+        aws_provision_provisioned_instances | default({}) | combine({
+          aws_provision_instance_spec.name: {
+            'id': aws_provision_instance.instances[0].instance_id,
+            'private_ip': aws_provision_instance.instances[0].private_ip_address
+          }
+        })
+      }}

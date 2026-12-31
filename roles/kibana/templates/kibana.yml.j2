@@ -1,0 +1,14 @@
+server.host: "0.0.0.0"
+server.port: 5601
+server.publicBaseUrl: {{ elk_kibana_url | to_json }}
+server.ssl.enabled: true
+server.ssl.certificate: /etc/kibana/certs/kibana.crt
+server.ssl.key: /etc/kibana/certs/kibana.key
+elasticsearch.hosts: [{{ elk_elasticsearch_url | to_json }}]
+elasticsearch.username: kibana_system
+elasticsearch.password: {{ elk_kibana_password | to_json }}
+elasticsearch.ssl.certificateAuthorities: [/etc/kibana/certs/ca.crt]
+elasticsearch.ssl.verificationMode: full
+xpack.security.encryptionKey: {{ elk_kibana_security_encryption_key | to_json }}
+xpack.encryptedSavedObjects.encryptionKey: {{ elk_kibana_saved_objects_encryption_key | to_json }}
+xpack.reporting.encryptionKey: {{ elk_kibana_reporting_encryption_key | to_json }}

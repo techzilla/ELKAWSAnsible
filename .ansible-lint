@@ -1,0 +1,4 @@
+---
+# elk_* is a deliberately shared inventory interface across component roles.
+skip_list:
+  - var-naming[no-role-prefix]

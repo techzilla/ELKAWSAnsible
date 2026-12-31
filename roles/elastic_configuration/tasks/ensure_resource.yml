@@ -1,0 +1,33 @@
+---
+- name: Read existing managed API resource
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}{{ elastic_configuration_resource.path }}"
+    status_code: [200, 404]
+  register: elastic_configuration_existing
+
+- name: Normalize the existing managed resource response
+  ansible.builtin.set_fact:
+    elastic_configuration_current: >-
+      {{
+        {} if elastic_configuration_existing.status == 404 else
+        (
+          {'policy': elastic_configuration_existing.json[elastic_configuration_resource.name].policy}
+          if elastic_configuration_resource.kind == 'ilm' else
+          elastic_configuration_existing.json[elastic_configuration_resource.name].policy
+          if elastic_configuration_resource.kind == 'slm' else
+          elastic_configuration_existing.json.index_templates[0].index_template
+          if elastic_configuration_resource.kind == 'template' else
+          elastic_configuration_existing.json[elastic_configuration_resource.name]
+        )
+      }}
+
+- name: Create or update the managed API resource when its desired fields differ
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}{{ elastic_configuration_resource.path }}"
+    method: PUT
+    body: "{{ elastic_configuration_resource.definition }}"
+    status_code: [200, 201]
+  changed_when: true
+  when: >-
+    (elastic_configuration_current | combine(elastic_configuration_resource.definition, recursive=true))
+    != elastic_configuration_current

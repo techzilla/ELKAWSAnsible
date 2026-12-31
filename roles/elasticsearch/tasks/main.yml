@@ -1,0 +1,57 @@
+---
+- name: Validate Elasticsearch deployment inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - elk_elasticsearch_data_volume_id is match('^vol-[a-f0-9]+$')
+      - elk_elasticsearch_url is match('^https://[^/]+:9200$')
+      - elk_elastic_password | length >= 20
+      - elk_elasticsearch_data_mount == '/var/lib/elasticsearch'
+      - elk_elasticsearch_data_device == '/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_' + (elk_elasticsearch_data_volume_id | replace('-', ''))
+      - elk_elasticsearch_frozen_cache_gib | int > 0
+    fail_msg: Supply the provisioned EBS volume ID, HTTPS endpoint and protected elastic password.
+  no_log: true
+
+- name: Prepare and mount the dedicated data volume before installation
+  ansible.builtin.import_tasks: volume.yml
+
+- name: Install the selected Elasticsearch release
+  ansible.builtin.apt:
+    name: "elasticsearch={{ elk_stack_version }}"
+    state: present
+    policy_rc_d: 101
+  notify: Restart elasticsearch
+
+- name: Set the recommended virtual memory map limit
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "1048576"
+    state: present
+    sysctl_set: true
+    reload: true
+
+- name: Create the Elasticsearch data subdirectory
+  ansible.builtin.file:
+    path: "{{ elk_elasticsearch_data_mount }}/data"
+    state: directory
+    owner: elasticsearch
+    group: elasticsearch
+    mode: "0750"
+
+- name: Install Elasticsearch TLS assets
+  ansible.builtin.include_role:
+    name: elastic_tls
+  vars:
+    elastic_tls_component: elasticsearch
+
+- name: Configure the single-node hot and frozen Elasticsearch instance
+  ansible.builtin.template:
+    src: elasticsearch.yml.j2
+    dest: /etc/elasticsearch/elasticsearch.yml
+    owner: root
+    group: elasticsearch
+    mode: "0640"
+  notify: Restart elasticsearch
+
+- name: Initialize the elastic superuser
+  ansible.builtin.import_tasks: bootstrap.yml

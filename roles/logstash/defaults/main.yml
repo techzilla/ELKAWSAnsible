@@ -1,0 +1,6 @@
+---
+elk_elasticsearch_url: ""
+elk_logstash_user: elk_logstash
+elk_logstash_password: ""
+elk_log_index_prefix: elk-logs
+elk_logstash_queue_size: 4gb

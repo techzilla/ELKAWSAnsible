@@ -1,0 +1,48 @@
+---
+- name: Configure Logstash ingress
+  amazon.aws.ec2_security_group:
+    name: "{{ elk_aws_resource_prefix }}-logstash"
+    description: ELK Logstash ingress
+    vpc_id: "{{ elk_aws_vpc_id }}"
+    rules: >-
+      {{
+        [{'proto': 'tcp', 'ports': [22], 'cidr_ip': elk_aws_ssh_cidrs}] +
+        ([{'proto': 'tcp', 'ports': [5044], 'cidr_ip': elk_aws_logstash_cidrs}]
+         if elk_aws_logstash_cidrs | length > 0 else [])
+      }}
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+  register: aws_provision_logstash_sg
+
+- name: Configure Kibana ingress
+  amazon.aws.ec2_security_group:
+    name: "{{ elk_aws_resource_prefix }}-kibana"
+    description: ELK Kibana ingress
+    vpc_id: "{{ elk_aws_vpc_id }}"
+    rules: >-
+      {{
+        [{'proto': 'tcp', 'ports': [22], 'cidr_ip': elk_aws_ssh_cidrs}] +
+        ([{'proto': 'tcp', 'ports': [5601], 'cidr_ip': elk_aws_kibana_cidrs}]
+         if elk_aws_kibana_cidrs | length > 0 else [])
+      }}
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+  register: aws_provision_kibana_sg
+
+- name: Configure Elasticsearch ingress from the two application groups
+  amazon.aws.ec2_security_group:
+    name: "{{ elk_aws_resource_prefix }}-elasticsearch"
+    description: ELK Elasticsearch ingress
+    vpc_id: "{{ elk_aws_vpc_id }}"
+    rules:
+      - proto: tcp
+        ports: [22]
+        cidr_ip: "{{ elk_aws_ssh_cidrs }}"
+      - proto: tcp
+        ports: [9200]
+        group_id:
+          - "{{ aws_provision_logstash_sg.group_id }}"
+          - "{{ aws_provision_kibana_sg.group_id }}"
+    tags: "{{ elk_aws_tags }}"
+    purge_tags: false
+  register: aws_provision_elasticsearch_sg

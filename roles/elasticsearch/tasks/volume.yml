@@ -1,0 +1,113 @@
+---
+- name: Wait for the explicitly identified EBS disk
+  ansible.builtin.wait_for:
+    path: "{{ elk_elasticsearch_data_device }}"
+    timeout: 120
+
+- name: Inspect the disk and its partitions
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - --json
+      - --output
+      - NAME,TYPE,FSTYPE,MOUNTPOINTS,SIZE
+      - --bytes
+      - "{{ elk_elasticsearch_data_device }}"
+  register: elasticsearch_lsblk
+  changed_when: false
+
+- name: Record the inspected device
+  ansible.builtin.set_fact:
+    elasticsearch_disk: "{{ (elasticsearch_lsblk.stdout | from_json).blockdevices[0] }}"
+
+- name: Refuse an unexpected filesystem, mount or partition layout
+  ansible.builtin.assert:
+    that:
+      - elasticsearch_disk.type == 'disk'
+      - elasticsearch_disk.children | default([]) | length == 0
+      - elasticsearch_disk.fstype in [none, '', 'ext4']
+      - elasticsearch_disk.mountpoints | default([]) | reject('none') | difference([elk_elasticsearch_data_mount]) | length == 0
+      - elasticsearch_disk.size | int >= (elk_elasticsearch_hot_nominal_gib | int + elk_elasticsearch_frozen_cache_gib | int) * 1073741824
+      - elasticsearch_disk.fstype == 'ext4' or elk_allow_format_data_volume | bool
+    fail_msg: Refusing to format or mount an unexpected disk. Explicitly authorize formatting only a newly provisioned empty EBS volume.
+
+- name: Check whether the intended mountpoint is already mounted
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --mountpoint, "{{ elk_elasticsearch_data_mount }}"]
+  register: elasticsearch_existing_mount
+  changed_when: false
+  failed_when: elasticsearch_existing_mount.rc not in [0, 1]
+
+- name: Refuse mounting over another filesystem
+  ansible.builtin.assert:
+    that:
+      - elasticsearch_existing_mount.rc != 0 or elk_elasticsearch_data_mount in elasticsearch_disk.mountpoints
+
+- name: Ensure the mountpoint directory exists
+  ansible.builtin.file:
+    path: "{{ elk_elasticsearch_data_mount }}"
+    state: directory
+    mode: "0755"
+
+- name: Inspect the unmounted directory before covering it
+  ansible.builtin.command:
+    argv: [find, "{{ elk_elasticsearch_data_mount }}", -mindepth, "1", -maxdepth, "1", -print, -quit]
+  register: elasticsearch_unmounted_files
+  changed_when: false
+  when: elasticsearch_existing_mount.rc != 0
+
+- name: Refuse to hide preexisting Elasticsearch data
+  ansible.builtin.assert:
+    that:
+      - elasticsearch_existing_mount.rc == 0 or elasticsearch_unmounted_files.stdout | length == 0
+
+- name: Inspect disk signatures before formatting
+  ansible.builtin.command:
+    argv: [wipefs, --no-act, --noheadings, --output, TYPE, "{{ elk_elasticsearch_data_device }}"]
+  register: elasticsearch_signatures
+  changed_when: false
+  when: elasticsearch_disk.fstype != 'ext4'
+
+- name: Require a blank disk before first-time formatting
+  ansible.builtin.assert:
+    that:
+      - elasticsearch_signatures.stdout | trim | length == 0
+  when: elasticsearch_disk.fstype != 'ext4'
+
+- name: Format the authorized blank EBS volume as ext4
+  ansible.builtin.command:
+    argv: [mkfs.ext4, "{{ elk_elasticsearch_data_device }}"]
+  changed_when: true
+  when: elasticsearch_disk.fstype != 'ext4'
+
+- name: Read the resulting filesystem UUID
+  ansible.builtin.command:
+    argv: [blkid, -s, UUID, -o, value, "{{ elk_elasticsearch_data_device }}"]
+  register: elasticsearch_fs_uuid
+  changed_when: false
+
+- name: Persistently mount the Elasticsearch data volume
+  ansible.posix.mount:
+    path: "{{ elk_elasticsearch_data_mount }}"
+    src: "UUID={{ elasticsearch_fs_uuid.stdout | trim }}"
+    fstype: ext4
+    opts: defaults,nofail
+    state: mounted
+
+- name: Create systemd override directory to enforce the data mount
+  ansible.builtin.file:
+    path: /etc/systemd/system/elasticsearch.service.d
+    state: directory
+    mode: "0755"
+
+- name: Prevent Elasticsearch from starting without its data mount
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/elasticsearch.service.d/data-mount.conf
+    content: |
+      [Unit]
+      RequiresMountsFor=/var/lib/elasticsearch
+      ConditionPathIsMountPoint=/var/lib/elasticsearch
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart elasticsearch

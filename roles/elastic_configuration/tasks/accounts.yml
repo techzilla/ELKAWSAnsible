@@ -1,0 +1,49 @@
+---
+- name: Test the desired Kibana system credentials
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/_authenticate"
+    url_username: kibana_system
+    url_password: "{{ elk_kibana_password }}"
+    status_code: [200, 401]
+  register: elastic_configuration_kibana_auth
+
+- name: Set the Kibana system password when needed
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/user/kibana_system/_password"
+    method: POST
+    body:
+      password: "{{ elk_kibana_password }}"
+    status_code: 200
+  changed_when: true
+  when: elastic_configuration_kibana_auth.status != 200
+
+- name: Read the dedicated Logstash writer user
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/user/{{ elk_logstash_user }}"
+    status_code: [200, 404]
+  register: elastic_configuration_logstash_user
+
+- name: Test the desired Logstash credentials
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/_authenticate"
+    url_username: "{{ elk_logstash_user }}"
+    url_password: "{{ elk_logstash_password }}"
+    status_code: [200, 401]
+  register: elastic_configuration_logstash_auth
+
+- name: Ensure the dedicated Logstash writer user and password
+  ansible.builtin.uri:
+    url: "{{ elk_elasticsearch_url }}/_security/user/{{ elk_logstash_user }}"
+    method: PUT
+    body:
+      password: "{{ elk_logstash_password }}"
+      roles:
+        - "{{ elk_logstash_writer_role }}"
+      enabled: true
+    status_code: 200
+  changed_when: true
+  when: >-
+    elastic_configuration_logstash_auth.status != 200 or
+    elastic_configuration_logstash_user.status == 404 or
+    elastic_configuration_logstash_user.json[elk_logstash_user].roles != [elk_logstash_writer_role] or
+    not elastic_configuration_logstash_user.json[elk_logstash_user].enabled
