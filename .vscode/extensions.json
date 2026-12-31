@@ -1,0 +1,10 @@
+{
+    "recommendations": [
+        "redhat.ansible",
+        "redhat.vscode-yaml",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "mads-hartmann.bash-ide-vscode",
+        "yzhang.markdown-all-in-one"
+    ]
+}

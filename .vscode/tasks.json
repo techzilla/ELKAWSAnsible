@@ -1,0 +1,46 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "init",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "init:python",
+                "init:requirements",
+                "init:hooks",
+                "init:vscode"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "init:python",
+            "type": "shell",
+            "command": "REQ=dev ./scripts/venv.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "init:requirements",
+            "type": "shell",
+            "command": "./scripts/init_requirements.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "init:hooks",
+            "type": "shell",
+            "command": "./scripts/init_pre-commit.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "init:vscode",
+            "type": "shell",
+            "command": "./scripts/init_vscode.sh",
+            "problemMatcher": []
+        },
+        {
+            "label": "check",
+            "type": "shell",
+            "command": "./scripts/check.sh",
+            "problemMatcher": []
+        }
+    ]
+}

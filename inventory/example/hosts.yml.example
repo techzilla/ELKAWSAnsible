@@ -1,0 +1,15 @@
+---
+all:
+  children:
+    elasticsearch:
+      hosts:
+        es01:
+          ansible_host: 192.0.2.10
+    logstash:
+      hosts:
+        ls01:
+          ansible_host: 192.0.2.11
+    kibana:
+      hosts:
+        kb01:
+          ansible_host: 192.0.2.12

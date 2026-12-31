@@ -1,0 +1,5 @@
+# Keep the controller on a maintained ansible-core minor release.
+ansible-core>=2.21,<2.22
+boto3>=1.38.23,<2
+botocore>=1.38.23,<2
+jmespath>=1.0.1,<2

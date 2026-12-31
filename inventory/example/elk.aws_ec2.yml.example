@@ -1,0 +1,17 @@
+---
+plugin: amazon.aws.aws_ec2
+regions:
+  - us-east-2
+filters:
+  instance-state-name: running
+  "tag:Project": ELKAWSAnsible
+  "tag:Environment": example
+hostnames:
+  - instance-id
+compose:
+  ansible_host: private_ip_address
+groups:
+  elasticsearch: "tags.Role | default('') == 'elasticsearch'"
+  logstash: "tags.Role | default('') == 'logstash'"
+  kibana: "tags.Role | default('') == 'kibana'"
+strict: true
